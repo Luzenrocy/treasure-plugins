@@ -23,13 +23,8 @@ export async function loadVault(password: string): Promise<Vault> {
   return decryptVault(password, decodeEncryptedVault(stored.value));
 }
 
-/**
- * Treasure storage has no separate `exists` operation. Probe the private
- * file once at startup: a readable file is an existing vault; otherwise the
- * product enters its first-run creation flow without inspecting host-specific
- * I/O error codes or messages.
- */
 export async function hasVault(): Promise<boolean> {
-  const stored = await storage.read(VAULT_KEY);
-  return stored.ok;
+  const existing = await storage.exists(VAULT_KEY);
+  if (!existing.ok) throw new Error(existing.error.message);
+  return existing.value;
 }
