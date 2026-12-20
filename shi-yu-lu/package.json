@@ -1,7 +1,7 @@
 {
   "name": "shi-yu-lu",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -15,12 +15,12 @@
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.1",
+    "@luzenrocy/treasure-sdk": "^2.0.0",
     "cherry-markdown": "^0.11.0-alpha.0",
     "element-plus": "^2.11.9",
     "html2canvas": "^1.4.1",
     "html2pdf.js": "^0.14.0",
-    "jspdf": "^4.2.1",
-    "@luzenrocy/treasure-sdk": "^1.0.0"
+    "jspdf": "^4.2.1"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^5.2.1",

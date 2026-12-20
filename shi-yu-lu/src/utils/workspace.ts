@@ -39,7 +39,9 @@ export class Workspace {
     if (Array.isArray(selected.value)) return false;
     const configured = await settings.set({ key: DIRECTORY_PERMISSION_KEY, directory: selected.value });
     if (!configured.ok) return false;
-    const persisted = await permissions.grantDirectory({ permissionKey: DIRECTORY_PERMISSION_KEY, directory: selected.value });
+    // 石玉录会递归扫描并管理工作目录下的 Markdown、附件和子目录，
+    // 因此根授权必须覆盖整棵目录树。verifyDirectoryGrant 会在重启后恢复该模式。
+    const persisted = await permissions.grantDirectory({ permissionKey: DIRECTORY_PERMISSION_KEY, directory: selected.value, recursive: true });
     if (!persisted.ok) return false;
     this.root = persisted.value.directory;
     await this.refresh();

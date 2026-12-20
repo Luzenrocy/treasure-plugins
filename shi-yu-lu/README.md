@@ -60,7 +60,7 @@ flowchart LR
 | --- | --- |
 | `storage_dir` | manifest 中声明的目录展示项；Treasure 系统设置页面用于回显当前选择，插件不通过 `settings` 读取其中的路径或授权 ID。 |
 
-笔记正文与附件存储在用户选择的目录中，不复制进插件数据库。首次选择时，业务代码以 `settings.set({ key: 'storage_dir', directory })` 保存设置，再调用 `permissions.grantDirectory` 建立目录授权；后续启动读取设置中的授权 ID 与路径摘要，并用 `permissions.verifyDirectoryGrant` 取得根目录引用。绝对路径及宿主授权记录不进入插件状态。更换目录、重新授权或主动撤销会保留旧授权并标记为 `revoked`；仅插件卸载会物理删除该插件的权限记录。插件通过 SDK 请求文件操作；资产索引用于判断附件引用并辅助安全清理。
+笔记正文与附件存储在用户选择的目录中，不复制进插件数据库。首次选择时，业务代码以 `settings.set({ key: 'storage_dir', directory })` 保存设置，再调用 `permissions.grantDirectory({ permissionKey: 'storage_dir', directory, recursive: true })` 建立覆盖整棵工作目录的授权；后续启动读取设置中的授权 ID 与路径摘要，并用 `permissions.verifyDirectoryGrant` 取得根目录引用，宿主会自动恢复递归授权模式。绝对路径及宿主授权记录不进入插件状态。更换目录、重新授权或主动撤销会保留旧授权并标记为 `revoked`；仅插件卸载会物理删除该插件的权限记录。插件通过 SDK 请求文件操作；资产索引用于判断附件引用并辅助安全清理。
 
 ## 开发、联调与打包
 
