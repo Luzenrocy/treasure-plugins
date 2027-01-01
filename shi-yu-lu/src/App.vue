@@ -106,8 +106,8 @@ import { resolveContextPath } from './utils/contextMenu';
 import { clearAssetPreviewCache, readAssetAsObjectUrl, saveAssetForMarkdown } from './utils/assetStorage';
 import { createAssetUrlProcessor } from './utils/assetUrlProcessor';
 import { replaceRenderedAssetImages } from './utils/assetPreviewFallback';
-import { cleanupAssetsBeforeMarkdownDelete, cleanupRemovedAssets } from './utils/assetCleanup';
-import { addAssetRef, loadAssetIndex, rebuildAssetIndex, type RebuildProgress, type RebuildSignal } from './utils/assetIndex';
+import { cleanupAssetsBeforeMarkdownDelete, cleanupRemovedAssets, markdownReferencesAssets } from './utils/assetCleanup';
+import { addAssetRef, ensureAssetIndex as ensureAssetIndexReady, loadAssetIndex, rebuildAssetIndex, resetAssetIndexEnsureState, type RebuildProgress, type RebuildSignal } from './utils/assetIndex';
 import { exportStatus, exportStageAfterSave } from './utils/exportStatus';
 import { calculatePageSlices, measuredBlockStarts } from './utils/exportPagination';
 import { canvasSlice } from './utils/exportCanvasSlices';
@@ -214,18 +214,29 @@ editorMode: 'edit&preview' as 'edit&preview' | 'editOnly' | 'previewOnly',
     toggleSidebar() { this.isSidebarOpen = !this.isSidebarOpen; },
     async ensureAssetIndex(): Promise<boolean> {
       if (!this.dirPath) return false;
-      const index = await loadAssetIndex(this.dirPath);
-      if (index) return true;
-      try {
-        await ElMessageBox.confirm('资产索引不存在或已损坏，无法安全判断附件是否仍被其他笔记引用。请先重建资产索引，重建完成后再执行删除操作。', '资产索引不可用', {
-          confirmButtonText: '立即重建',
-          cancelButtonText: '取消',
-          type: 'warning',
-        });
-        return this.runRebuildAssetIndex(true);
-      } catch (e: any) {
-        if (e !== 'cancel' && e !== 'close') ElMessage.error(e.message || '资产索引检查失败');
+      if (this.rebuilding) {
+        ElMessage.warning('正在重建资产索引，请稍后再试');
         return false;
+      }
+      if (await loadAssetIndex(this.dirPath)) return true;
+      // 索引缺失或损坏时自动全量重建，复用现有重建进度遮罩；用户取消则本次操作中止。
+      const signal: RebuildSignal = { aborted: false };
+      this.rebuildSignal = signal;
+      this.rebuildProgress = { phase: 'scan', processed: 0, total: 0, current: '' };
+      this.rebuilding = true;
+      try {
+        await ensureAssetIndexReady(this.dirPath, progress => { this.rebuildProgress = progress; }, signal);
+        return true;
+      } catch (e: any) {
+        if (signal.aborted) {
+          ElMessage.warning('资产索引重建已取消');
+        } else {
+          ElMessage.error(e.message || '资产索引重建失败');
+        }
+        return false;
+      } finally {
+        this.rebuilding = false;
+        this.rebuildSignal = null;
       }
     },
     async handleRebuildAssetIndex() {
@@ -236,12 +247,13 @@ editorMode: 'edit&preview' as 'edit&preview' | 'editOnly' | 'previewOnly',
       await this.runRebuildAssetIndex(true);
     },
     async runRebuildAssetIndex(showSuccess: boolean): Promise<boolean> {
-      this.rebuildSignal = { aborted: false };
+      const signal: RebuildSignal = { aborted: false };
+      this.rebuildSignal = signal;
       this.rebuildProgress = { phase: 'scan', processed: 0, total: 0, current: '' };
       this.rebuilding = true;
       try {
-        const result = await rebuildAssetIndex(this.dirPath, progress => { this.rebuildProgress = progress; }, this.rebuildSignal);
-        if (this.rebuildSignal.aborted) {
+        const result = await rebuildAssetIndex(this.dirPath, progress => { this.rebuildProgress = progress; }, signal);
+        if (signal.aborted) {
           ElMessage.warning('资产索引重建已取消');
           return false;
         }
@@ -403,14 +415,17 @@ editorMode: 'edit&preview' as 'edit&preview' | 'editOnly' | 'previewOnly',
     },
     async checkAndSetDirectory(): Promise<boolean> {
       try {
+        resetAssetIndexEnsureState();
         if (await workspace.restore()) {
           this.dirPath = workspace.getRoot()?.name || '工作目录';
           await this.loadDirectoryStructure();
+          await this.ensureAssetIndex();
           return true;
         }
         if (!await workspace.choose()) return false;
         this.dirPath = workspace.getRoot()?.name || '工作目录';
         await this.loadDirectoryStructure();
+        await this.ensureAssetIndex();
         return true;
       } catch (e: any) {
         console.error('设置存储目录失败:', e);
@@ -689,6 +704,16 @@ editorMode: 'edit&preview' as 'edit&preview' | 'editOnly' | 'previewOnly',
     async handleDelete(data: FileEntry) {
       this.closeContextMenu();
       if (!data || !data.path) return;
+      const isMarkdown = !data.isDirectory && /\.(md|markdown)$/i.test(data.name);
+      let referencesAssets = false;
+      if (isMarkdown) {
+        try {
+          referencesAssets = await markdownReferencesAssets(this.dirPath, data.path);
+        } catch (e: any) {
+          ElMessage.error(e.message || '无法读取笔记内容');
+          return;
+        }
+      }
       const msg = data.isDirectory
         ? `确定要删除 "${data.name}" 及其所有内容吗？此操作不可恢复。`
         : `确定要删除 "${data.name}" 吗？`;
@@ -698,7 +723,7 @@ editorMode: 'edit&preview' as 'edit&preview' | 'editOnly' | 'previewOnly',
           cancelButtonText: '取消',
           type: 'warning',
         });
-        if (!data.isDirectory && (data.name.toLowerCase().endsWith('.md') || data.name.toLowerCase().endsWith('.markdown'))) {
+        if (isMarkdown && referencesAssets) {
           const indexReady = await this.ensureAssetIndex();
           if (!indexReady) return;
           await cleanupAssetsBeforeMarkdownDelete(this.dirPath, data.path);
